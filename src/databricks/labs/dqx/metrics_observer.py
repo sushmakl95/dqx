@@ -106,6 +106,25 @@ class DQMetricsObserver:
             metrics.extend(self.custom_metrics)
         return metrics
 
+    @staticmethod
+    def _sql_escape_literal(text: str) -> str:
+        """Escape *text* for inclusion in a Spark SQL single-quoted string literal.
+
+        Spark's parser treats the backslash as the escape character, because
+        *spark.sql.parser.escapedStringLiterals* is false by default. ANSI-style
+        doubling is therefore not honoured: *'it''s'* lexes as two adjacent
+        literals that concatenate to *its*, silently losing the quote, and a bare
+        backslash escapes the character after it. Escape the backslash first so the
+        backslashes introduced for the quotes are not themselves re-escaped.
+
+        Args:
+            text: Raw text to place inside a single-quoted SQL literal.
+
+        Returns:
+            The text with backslashes and single quotes backslash-escaped.
+        """
+        return text.replace("\\", "\\\\").replace("'", "\\'")
+
     def _build_check_metrics_expr(self, check_names: list[str]) -> str:
         """Build a single SQL expression that produces a per-check breakdown.
 
@@ -130,10 +149,10 @@ class DQMetricsObserver:
         """
         fragments: list[str] = []
         for check_name in check_names:
-            check_name_escaped = check_name.replace("'", "''")
+            check_name_escaped = self._sql_escape_literal(check_name)
             # JSON-encode the check name (handles embedded quotes, backslashes, control chars),
-            # then SQL-escape any single quotes for safe inclusion in a literal.
-            json_check_name_sql_esc = json.dumps(check_name).replace("'", "''")
+            # then SQL-escape it for safe inclusion in a literal.
+            json_check_name_sql_esc = self._sql_escape_literal(json.dumps(check_name))
             err = self._error_column_name
             warn = self._warning_column_name
             fragments.append(

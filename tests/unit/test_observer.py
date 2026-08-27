@@ -1,5 +1,6 @@
 """Unit tests for DQMetricsObserver class."""
 
+import pytest
 from pyspark.sql import Observation
 from pyspark.sql.connect.observation import Observation as SparkConnectObservation
 from databricks.labs.dqx.metrics_observer import DQMetricsObserver
@@ -126,3 +127,32 @@ def _check_metrics_expr(check_names, err="_errors", warn="_warnings"):
     observer = DQMetricsObserver()
     observer.set_column_names(error_column_name=err, warning_column_name=warn)
     return observer.get_metrics(check_names)[len(_default_metrics()) :][-1]
+
+
+@pytest.mark.parametrize(
+    ("check_name", "expected_name_literal", "expected_json_fragment"),
+    [
+        pytest.param("it's_valid", "it\\'s_valid", '"it\\\'s_valid"', id='single_quote'),
+        pytest.param('back\\slash', 'back\\\\slash', '"back\\\\\\\\slash"', id='backslash'),
+        pytest.param('he said "hi"', 'he said "hi"', '"he said \\\\"hi\\\\""', id='double_quote'),
+    ],
+)
+def test_check_metrics_expr_escapes_names_for_spark_backslash_semantics(
+    check_name, expected_name_literal, expected_json_fragment
+):
+    """Check names must survive into *check_metrics* byte-for-byte.
+
+    Spark's parser uses the backslash as the escape character, because
+    *spark.sql.parser.escapedStringLiterals* is false by default. ANSI-style doubling
+    is therefore not honoured and silently corrupts names: *'it''s'* lexes as two
+    adjacent literals that concatenate to *its*, so the
+    *exists(..., x -> x.name = ...)* comparison never matches and the check is
+    reported as passing. Expected values here are written out literally instead of
+    being derived from *get_metrics*, so the assertions fail if the escaping regresses.
+    """
+    observer = DQMetricsObserver()
+
+    expr = observer.get_metrics([check_name])[-1]
+
+    assert f"x.name = '{expected_name_literal}'" in expr
+    assert f'"check_name":{expected_json_fragment}' in expr
